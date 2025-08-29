@@ -27,7 +27,6 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
   const client = useSuiClient();
   const currentAccount = useCurrentAccount();
 
-  // Fetch tip jar statistics
   useEffect(() => {
     const fetchTipJarStats = async () => {
       if (!TIP_JAR_ID || TIP_JAR_ID === '0x0') return;
@@ -35,17 +34,15 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
       try {
         const tipJarObject = await client.getObject({
           id: TIP_JAR_ID,
-          options: {
-            showContent: true,
-          },
+          options: { showContent: true },
         });
 
         if (tipJarObject.data?.content && 'fields' in tipJarObject.data.content) {
           const fields = tipJarObject.data.content.fields as Record<string, unknown>;
           setTipJarStats({
             owner: String(fields.owner || ''),
-            totalTips: String(fields.total_tips_received || '0'),
-            tipCount: String(fields.tip_count || '0'),
+            totalTips: String(fields.balance || '0'),
+            tipCount: String(fields.total_tips || '0'),
           });
         }
       } catch (error) {
@@ -62,7 +59,7 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
       return;
     }
 
-    const tipInMist = Math.floor(parseFloat(tipAmount) * 1_000_000_000); // Convert SUI to MIST
+    const tipInMist = Math.floor(parseFloat(tipAmount) * 1_000_000_000);
     if (tipInMist <= 0) {
       alert('Please enter a valid tip amount');
       return;
@@ -70,8 +67,7 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
 
     try {
       const tx = new Transaction();
-      
-      // Get user's SUI coins
+
       const coins = await client.getCoins({
         owner: currentAccount.address,
         coinType: '0x2::sui::SUI',
@@ -82,7 +78,6 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
         return;
       }
 
-      // Find a coin with sufficient balance or use the largest coin
       let selectedCoin = coins.data[0];
       for (const coin of coins.data) {
         if (parseInt(coin.balance) >= tipInMist) {
@@ -95,18 +90,34 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
       }
 
       if (parseInt(selectedCoin.balance) < tipInMist) {
-        alert(`Insufficient balance. Need ${tipAmount} SUI but largest coin has ${(parseInt(selectedCoin.balance) / 1_000_000_000).toFixed(4)} SUI`);
+        alert(
+          `Insufficient balance. Need ${tipAmount} SUI but largest coin has ${(parseInt(
+            selectedCoin.balance,
+          ) / 1_000_000_000).toFixed(4)} SUI`,
+        );
         return;
       }
 
-      // Split coin for the tip amount
       const [tipCoin] = tx.splitCoins(tx.object(selectedCoin.coinObjectId), [tipInMist]);
 
-      // Call the send_tip function
+      const tipJarObject = await client.getObject({
+        id: TIP_JAR_ID,
+        options: { showContent: true, showOwner: true },
+      });
+
+      if (!tipJarObject.data) {
+        alert('TipJar object not found');
+        return;
+      }
+
       tx.moveCall({
-        target: `${PACKAGE_ID}::tip_jar_contract::send_tip`,
+        target: `${PACKAGE_ID}::tip_jar::tip`,
         arguments: [
-          tx.object(TIP_JAR_ID),
+          tx.sharedObjectRef({
+            objectId: TIP_JAR_ID,
+            initialSharedVersion: tipJarObject.data.version,
+            mutable: true,
+          }),
           tipCoin,
         ],
       });
@@ -116,7 +127,7 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
           console.log('Tip sent successfully:', result);
           alert(`Tip of ${tipAmount} SUI sent successfully! (Gas-free transaction)`);
           setTipAmount('');
-          onTipSuccess?.(); // Refresh stats and balance
+          onTipSuccess?.();
         },
         onError: (error) => {
           console.error('Error sending tip:', error);
@@ -143,7 +154,6 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
     <div className="bg-white rounded-lg shadow-md p-6">
       <h2 className="text-2xl font-bold text-gray-900 mb-6">💰 Simple Tip Jar</h2>
 
-      {/* Tip Jar Statistics */}
       {tipJarStats && (
         <div className="bg-gray-50 rounded-lg p-4 mb-6">
           <h3 className="text-lg font-semibold text-gray-900 mb-3">Statistics</h3>
@@ -167,7 +177,6 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
         </div>
       )}
 
-      {/* Send Tip Section */}
       <div className="space-y-4">
         <div>
           <label htmlFor="tip-amount" className="block text-sm font-medium text-gray-700 mb-1">
@@ -188,7 +197,11 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
 
         <div className="flex items-center justify-center space-x-2 text-sm text-green-600 bg-green-50 py-2 px-3 rounded-md">
           <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-            <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+            <path
+              fillRule="evenodd"
+              d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
+              clipRule="evenodd"
+            />
           </svg>
           <span>Gas-Free Transaction via Enoki</span>
         </div>
@@ -202,12 +215,11 @@ export function TipJar({ refreshKey = 0, onTipSuccess }: TipJarProps) {
         </button>
       </div>
 
-      {/* Instructions */}
       <div className="mt-6 bg-blue-50 border border-blue-200 p-4 rounded-lg">
         <h3 className="text-sm font-semibold text-blue-900 mb-2">How it works</h3>
         <ul className="text-sm text-blue-800 space-y-1">
           <li>• Enter the amount you want to tip in SUI</li>
-          <li>• Click &quot;Send Tip&quot; to send your tip</li>
+          <li>• Click "Send Tip" to send your tip</li>
           <li>• All transactions are sponsored (gas-free) via Enoki</li>
           <li>• Tips are sent directly to the tip jar owner</li>
         </ul>
